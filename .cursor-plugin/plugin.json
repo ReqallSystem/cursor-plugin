@@ -1,0 +1,10 @@
+{
+  "name": "reqall",
+  "version": "2026.12.28",
+  "description": "Persistent semantic project memory for Cursor agents: recall before work, save before done",
+  "author": { "name": "ReqallSystem" },
+  "homepage": "https://github.com/ReqallSystem/cursor-plugin",
+  "repository": "https://github.com/ReqallSystem/cursor-plugin",
+  "license": "MIT",
+  "keywords": ["reqall", "memory", "mcp", "project-context"]
+}

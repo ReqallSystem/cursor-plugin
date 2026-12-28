@@ -1,6 +1,6 @@
 {
   "name": "@reqall/cursor-plugin",
-  "version": "2026.10.4",
+  "version": "2026.12.28",
   "description": "Reqall plugin for Cursor — persistent semantic memory for AI agents",
   "type": "module",
   "main": "dist/index.js",
@@ -15,7 +15,7 @@
     "build": "tsc",
     "clean": "rm -rf dist",
     "prepack": "npm run build",
-    "test": "npm run build && node --test test/*.test.js"
+    "test": "npm run build && node --test test/*.test.js test/*.test.mjs"
   },
   "dependencies": {
     "@reqall/core": "^2026.2.1"
@@ -27,7 +27,15 @@
   "files": [
     "dist",
     ".cursor",
-    "rules"
+    ".cursor-plugin",
+    "commands",
+    "hooks",
+    "mcp.json",
+    "rules",
+    "scripts",
+    "skills",
+    "README.md",
+    "LICENSE"
   ],
   "license": "MIT"
 }
