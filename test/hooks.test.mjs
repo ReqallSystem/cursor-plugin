@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -175,4 +175,36 @@ test('manifests agree, and hooks point at files in the package', () => {
   for (const file of ['.cursor-plugin', 'commands', 'hooks', 'mcp.json', 'rules', 'scripts', 'skills']) {
     assert.ok(readJson('package.json').files.includes(file) && existsSync(join(ROOT, file)));
   }
+});
+
+test('a slow lookup holds up no other hook, and a held lock is never written over', async (t) => {
+  const s = session(t);
+  const store = openStore(stateDir(s.options.env));
+  const { fetch } = s.options;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  s.options.fetch = async (...args) => { await gate; return fetch(...args); };
+  const prompt = s.say('Add CSV export');
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  await store.update('c1', (state) => { state.work.push('meanwhile'); });
+  release();
+  await prompt;
+  assert.deepEqual(store.read('c1').work, ['meanwhile']);
+  assert.equal(store.read('c1').contextFor, 'acme/widgets');
+  const impatient = openStore(stateDir(s.options.env), { waitMs: 30 });
+  let done;
+  const holder = store.update('c1', () => { done = impatient.update('c1', () => 'ran'); });
+  await holder;
+  assert.equal(await done, 'ran', 'waits for the lock');
+  const lock = readdirSync(stateDir(s.options.env)).find((name) => name.endsWith('.json') && !name.startsWith('tools-')).concat('.lock');
+  mkdirSync(join(stateDir(s.options.env), lock));
+  assert.equal(await impatient.update('c1', () => 'ran'), undefined);
+});
+
+test('a subagent that only ran commands leaves unsaved work with its parent', async (t) => {
+  const s = session(t);
+  await s.say('Migrate the database');
+  await s.did('Shell', { command: 'npm run migrate' }, '{}', { conversation_id: 'child' });
+  await s.fire('subagentStop', { parent_conversation_id: 'c1', child_conversation_id: 'child', modified_files: [] });
+  assert.match(await s.stop(), /npm command/);
 });

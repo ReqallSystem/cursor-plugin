@@ -16,8 +16,8 @@ import { join } from 'node:path';
 import { extractProjectHint, resolveProjectBinding } from './project-policy.mjs';
 import { ReqallClient, bindingNote, endSubscription, readSettings, resolveApiUrl, sessionLabel } from './reqall.mjs';
 import {
-  beginTurn, bindProject, carryOver, delegateNote, fileNote, noteReqall, noteWork, reqallCall, saveRequest, statusText, toolClass,
-  toolPath, turnContext,
+  adopt, beginTurn, bindProject, carryOver, delegateNote, fileNote, mergeTurn, noteReqall, noteWork, reqallCall,
+  saveRequest, selectionText, statusText, toolClass, toolPath, turnContext,
 } from './session.mjs';
 import { openStore } from './file-state.mjs';
 import { httpFetch } from './http-fetch.mjs';
@@ -57,8 +57,9 @@ export async function handle(input = {}, { env = process.env, fetch = httpFetch 
   const early = takesEarlyContext(input.cursor_version);
 
   function bind(state, prompt = '') {
-    state.selected = extractProjectHint(prompt) || state.selected;
-    bindProject(state, resolveProjectBinding(cwd, env, prompt, state.selected).name);
+    const chosen = selectionText(prompt);
+    state.selected = extractProjectHint(chosen) || state.selected;
+    bindProject(state, resolveProjectBinding(cwd, env, chosen, state.selected).name);
   }
 
   switch (event) {
@@ -66,25 +67,32 @@ export async function handle(input = {}, { env = process.env, fetch = httpFetch 
       store.prune();
       if (settings.autoContext === 'off') return undefined;
       const project = await store.update(id, (state) => { bind(state); return state.project; });
+      if (!project) return undefined;
       return { additional_context: bindingNote(project, labelOf(id), HOST) };
     }
 
     case 'beforeSubmitPrompt': {
       const prompt = text(input.prompt).trim();
       if (STATUS.test(prompt)) {
-        const reachable = client.configured && Boolean(await client.listTools({ signal: AbortSignal.timeout(5_000) }));
+        const reachable = await client.check({ signal: AbortSignal.timeout(5_000) });
         const report = await store.update(id, (state) => {
           if (!state.project) bind(state);
           return statusText(state, { host: HOST, label: labelOf(id), configured: client.configured, reachable, settings, url: resolveApiUrl(env) });
         });
-        return { continue: false, user_message: report }; // shown to the user; no model turn needed
+        return { continue: false, user_message: report ?? 'Reqall: this session is busy; try again in a moment.' }; // shown to the user; no model turn needed
       }
       // The follow-up a save request became is not a new prompt.
       if (!prompt || prompt.startsWith('[reqall]')) return undefined;
-      return store.update(id, async (state) => {
+      const turn = await store.update(id, (state) => {
         beginTurn(state);
         bind(state, prompt);
-        const note = await turnContext(client, state, { prompt, label: labelOf(id), host: HOST, settings, signal: AbortSignal.timeout(12_000) });
+        return structuredClone(state);
+      });
+      if (!turn) return undefined;
+      // The lookups run on a copy, so that no other hook waits for them.
+      const note = await turnContext(client, turn, { prompt, label: labelOf(id), host: HOST, settings, signal: AbortSignal.timeout(12_000) });
+      return store.update(id, (state) => {
+        if (!mergeTurn(state, turn)) return undefined;
         const context = [note, state.pending].filter(Boolean).join('\n\n').slice(0, LIMIT);
         state.pending = early ? '' : context;
         return early && context ? { additional_context: context } : undefined;
@@ -128,12 +136,13 @@ export async function handle(input = {}, { env = process.env, fetch = httpFetch 
       const parent = text(input.parent_conversation_id) || id;
       const child = text(input.child_conversation_id);
       const own = child && child !== parent && store.has(child) ? store.read(child) : undefined;
-      await store.update(parent, (state) => {
+      const taken = await store.update(parent, (state) => {
         if (!state.project) bind(state);
         for (const path of Array.isArray(input.modified_files) ? input.modified_files : []) noteWork(state, 'Write', { path });
-        for (const item of own?.work ?? []) if (!state.work.includes(item)) state.work.push(item);
+        if (own) adopt(state, own);
+        return true;
       });
-      if (own) store.remove(child);
+      if (own && taken) store.remove(child);
       return undefined;
     }
 
