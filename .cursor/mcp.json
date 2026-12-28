@@ -1,9 +1,9 @@
 {
   "mcpServers": {
     "reqall": {
-      "url": "${REQALL_URL:-https://reqall.net}/mcp",
+      "url": "https://www.reqall.net/mcp",
       "headers": {
-        "Authorization": "Bearer ${REQALL_API_KEY}"
+        "Authorization": "Bearer ${env:REQALL_API_KEY}"
       }
     }
   }
